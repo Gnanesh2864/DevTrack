@@ -1,0 +1,99 @@
+services:
+  mongodb:
+    image: mongo:7.0
+    container_name: devtrack-mongodb
+    restart: unless-stopped
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongodb_data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--eval", "db.adminCommand('ping')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    networks:
+      - devtrack-net
+
+  redis:
+    image: redis:7.4-alpine
+    container_name: devtrack-redis
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+    networks:
+      - devtrack-net
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: devtrack-backend
+    restart: unless-stopped
+    environment:
+      APP_NAME: DevTrack API
+      APP_ENV: development
+      MONGODB_URI: mongodb://mongodb:27017
+      MONGODB_DB_NAME: devtrack
+      REDIS_URL: redis://redis:6379/0
+      REDIS_CACHE_TTL_SECONDS: "120"
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:-devtrack-docker-local-secret-change-in-prod-32b}
+      COOKIE_SECURE: "false"
+      COOKIE_SAMESITE: lax
+      CORS_ORIGINS: http://localhost:3000,http://127.0.0.1:3000,http://localhost:5173
+      ALLOW_DEMO_SEED: "true"
+    ports:
+      - "8000:8000"
+    depends_on:
+      mongodb:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health')",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    networks:
+      - devtrack-net
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        VITE_API_BASE_URL: /api/v1
+    container_name: devtrack-frontend
+    restart: unless-stopped
+    ports:
+      - "3000:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+    networks:
+      - devtrack-net
+
+volumes:
+  mongodb_data:
+  redis_data:
+
+networks:
+  devtrack-net:
+    driver: bridge
