@@ -6,6 +6,9 @@ on:
   pull_request:
     branches: [main, master, develop]
 
+permissions:
+  contents: read
+
 jobs:
   backend-tests:
     name: Backend Unit & Integration Tests (Real MongoDB & Redis)
@@ -158,21 +161,35 @@ jobs:
         env:
           APP_ENV: development
           ALLOW_DEMO_SEED: "true"
-          MONGODB_URI: mongodb://localhost:27017
+          MONGODB_URI: mongodb://127.0.0.1:27017
           MONGODB_DB_NAME: devtrack_e2e
-          REDIS_URL: redis://localhost:6379/0
+          REDIS_URL: redis://127.0.0.1:6379/0
           COOKIE_SECURE: "false"
+          VITE_API_PROXY_TARGET: http://127.0.0.1:8000
         run: |
           cd backend && python -m scripts.seed
           nohup uvicorn app.main:app --host 127.0.0.1 --port 8000 > /tmp/backend.log 2>&1 &
           cd ../frontend && nohup npm run dev -- --host 127.0.0.1 --port 5173 > /tmp/frontend.log 2>&1 &
-          for i in $(seq 1 30); do
-            curl -sf http://127.0.0.1:8000/api/v1/health && curl -sf http://127.0.0.1:5173 && break
+          ready=0
+          for i in $(seq 1 45); do
+            if curl -sf http://127.0.0.1:8000/api/v1/health >/dev/null && curl -sf http://127.0.0.1:5173 >/dev/null; then
+              ready=1
+              break
+            fi
             sleep 1
           done
+          if [ "$ready" -ne 1 ]; then
+            echo "ERROR: Backend or frontend did not become ready in time."
+            echo "=== Backend Log ===" && cat /tmp/backend.log || true
+            echo "=== Frontend Log ===" && cat /tmp/frontend.log || true
+            exit 1
+          fi
+          curl -sf http://127.0.0.1:8000/api/v1/health && echo ""
 
       - name: Run Playwright E2E suite
         working-directory: frontend
+        env:
+          E2E_RUN_ID: ${{ github.run_id }}
         run: npx playwright test
 
       - name: Upload Playwright HTML report
